@@ -1,0 +1,9 @@
+{
+    "name": "Claude Code Usage",
+    "description": "Monitor Claude Code API usage in the GNOME top bar with color-coded progress bars.",
+    "uuid": "claude-code-usage@local",
+    "shell-version": ["42", "43", "44"],
+    "settings-schema": "org.gnome.shell.extensions.claude-code-usage",
+    "version": 1,
+    "author": "\u00a9 2026 Cai Yeo"
+}
