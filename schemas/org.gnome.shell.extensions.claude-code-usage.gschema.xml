@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="claude-code-usage">
+  <schema id="org.gnome.shell.extensions.claude-code-usage"
+          path="/org/gnome/shell/extensions/claude-code-usage/">
+
+    <key name="refresh-interval" type="i">
+      <default>120</default>
+      <summary>Refresh interval in seconds</summary>
+      <description>How often to poll the Claude API for usage data.</description>
+    </key>
+
+    <key name="display-mode" type="s">
+      <default>'both'</default>
+      <summary>Panel display mode</summary>
+      <description>'text' for percentage, 'bar' for progress bar, 'both' for both.</description>
+    </key>
+
+    <key name="panel-metric" type="s">
+      <default>'max'</default>
+      <summary>Which metric to show in the panel</summary>
+      <description>'five-hour', 'seven-day', or 'max' (the higher of the two).</description>
+    </key>
+
+    <key name="show-icon" type="b">
+      <default>true</default>
+      <summary>Show icon in the panel</summary>
+      <description>Whether to display the extension icon in the top bar.</description>
+    </key>
+
+    <key name="proxy-url" type="s">
+      <default>''</default>
+      <summary>HTTP proxy URL</summary>
+      <description>Optional HTTP proxy (e.g. http://localhost:8080). Leave empty for direct connection.</description>
+    </key>
+
+    <key name="dark-mode" type="b">
+      <default>true</default>
+      <summary>Dark mode</summary>
+      <description>Use dark theme for the dropdown menu. When disabled, uses light theme.</description>
+    </key>
+
+    <key name="color-gradient" type="b">
+      <default>false</default>
+      <summary>Green-to-red bar color</summary>
+      <description>Color the usage bars on a scale from green (0%) through yellow to red (100%), instead of the orange shades that darken as usage rises.</description>
+    </key>
+
+    <key name="pulse-enabled" type="b">
+      <default>true</default>
+      <summary>Pulse at high usage</summary>
+      <description>Pulse the panel bar in red while the panel metric is at 85% or above.</description>
+    </key>
+
+    <key name="second-account-dir" type="s">
+      <default>''</default>
+      <summary>Second account's Claude Code folder</summary>
+      <description>The folder a second Claude Code login keeps its files in: the CLAUDE_CONFIG_DIR it runs with, e.g. ~/.claude-work. Leave empty for a single account.</description>
+    </key>
+
+    <key name="active-account" type="s">
+      <choices>
+        <choice value='primary'/>
+        <choice value='secondary'/>
+      </choices>
+      <default>'primary'</default>
+      <summary>Account whose usage is shown</summary>
+      <description>'primary' for the usual Claude Code login, 'secondary' for the one in second-account-dir.</description>
+    </key>
+
+    <key name="pulse-period" type="d">
+      <range min="0.5" max="10"/>
+      <default>3.0</default>
+      <summary>Pulse period in seconds</summary>
+      <description>How long one full pulse (dim and back to bright) takes. Lower is faster.</description>
+    </key>
+
+  </schema>
+</schemalist>

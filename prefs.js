@@ -1,9 +1,141 @@
 'use strict';
 
-const { Adw, Gtk, Gio } = imports.gi;
+const { Adw, Gtk, Gio, GLib } = imports.gi;
 const ExtensionUtils = imports.misc.extensionUtils;
 
 function init() {}
+
+// ---- Accounts ----
+// The email address Claude Code saved for an account, read from the
+// .claude.json next to its login, or null.
+function accountEmail(profilePaths) {
+    for (const path of profilePaths) {
+        try {
+            const [ok, bytes] = GLib.file_get_contents(path);
+            if (!ok) continue;
+            const json = JSON.parse(new TextDecoder().decode(bytes));
+            const email = json.oauthAccount && json.oauthAccount.emailAddress;
+            if (email) return email;
+        } catch (_) {}
+    }
+    return null;
+}
+
+function expandHome(dir) {
+    return dir === '~' || dir.startsWith('~/') ? GLib.get_home_dir() + dir.slice(1) : dir;
+}
+
+// Same places as _loginSources() in extension.js.
+function primaryProfiles() {
+    const home = GLib.get_home_dir();
+    const configDir = GLib.getenv('CLAUDE_CONFIG_DIR');
+    if (configDir) return [GLib.build_filenamev([configDir, '.claude.json'])];
+    return [
+        GLib.build_filenamev([home, '.claude.json']),
+        GLib.build_filenamev([home, 'snap', 'claude-code', 'common', '.claude.json']),
+    ];
+}
+
+function addAccountsGroup(page, settings) {
+    const group = new Adw.PreferencesGroup({
+        title: 'Accounts',
+        description: 'Show the usage of one of two Claude Code logins',
+    });
+    page.add(group);
+
+    // Second account's folder
+    const dirEntry = new Gtk.Entry({
+        text: settings.get_string('second-account-dir'),
+        placeholder_text: '~/.claude-work',
+        valign: Gtk.Align.CENTER,
+        hexpand: true,
+    });
+    const dirRow = new Adw.ActionRow({
+        title: 'Second account folder',
+        subtitle: 'The CLAUDE_CONFIG_DIR the other login runs with. Empty for one account.',
+        activatable_widget: dirEntry,
+    });
+    dirRow.add_suffix(dirEntry);
+    group.add(dirRow);
+
+    // Account shown
+    const accountCombo = new Gtk.ComboBoxText({ valign: Gtk.Align.CENTER });
+    const accountRow = new Adw.ActionRow({
+        title: 'Show usage for',
+        subtitle: '',
+        activatable_widget: accountCombo,
+    });
+    accountRow.add_suffix(accountCombo);
+    // Choosing an account only selects it; this button makes the switch.
+    const switchButton = new Gtk.Button({
+        label: 'Switch',
+        valign: Gtk.Align.CENTER,
+        css_classes: ['suggested-action'],
+        sensitive: false,
+    });
+    accountRow.add_suffix(switchButton);
+    group.add(accountRow);
+
+    let filling = false;
+    const fill = () => {
+        const raw = settings.get_string('second-account-dir').trim();
+        const dir = raw ? expandHome(raw) : null;
+        const first = accountEmail(primaryProfiles()) || 'Account 1 (not logged in)';
+
+        filling = true;
+        accountCombo.remove_all();
+        accountCombo.append('primary', first);
+        if (dir) {
+            const second = accountEmail([GLib.build_filenamev([dir, '.claude.json'])]);
+            accountCombo.append('secondary', second || `Account 2 (no login in ${raw})`);
+            dirRow.set_subtitle(second
+                ? `Logged in as ${second}`
+                : 'No Claude Code login found in this folder');
+        } else {
+            dirRow.set_subtitle('The CLAUDE_CONFIG_DIR the other login runs with. Empty for one account.');
+        }
+        accountCombo.set_active_id(shownAccount());
+        accountRow.set_sensitive(!!dir);
+        filling = false;
+        updateSwitch();
+    };
+
+    // The account the widget shows now: 'secondary' only while it is set up.
+    function shownAccount() {
+        return settings.get_string('second-account-dir').trim() &&
+            settings.get_string('active-account') === 'secondary'
+            ? 'secondary' : 'primary';
+    }
+
+    // The button is live only while another account than the shown one is
+    // selected.
+    function updateSwitch() {
+        const pending = accountCombo.get_active_id() !== shownAccount();
+        switchButton.set_sensitive(pending);
+        if (!settings.get_string('second-account-dir').trim())
+            accountRow.set_subtitle('Set a second account folder first');
+        else if (pending)
+            accountRow.set_subtitle(`Press Switch to show ${accountCombo.get_active_text()}`);
+        else
+            accountRow.set_subtitle('Also switchable from the top-bar menu');
+    }
+
+    dirEntry.connect('changed', () =>
+        settings.set_string('second-account-dir', dirEntry.get_text().trim()));
+    accountCombo.connect('changed', () => {
+        if (!filling) updateSwitch();
+    });
+    switchButton.connect('clicked', () => {
+        const id = accountCombo.get_active_id();
+        if (id) settings.set_string('active-account', id);
+    });
+    const ids = [
+        settings.connect('changed::second-account-dir', fill),
+        settings.connect('changed::active-account', fill),
+    ];
+    page.connect('destroy', () => ids.forEach(id => settings.disconnect(id)));
+    fill();
+}
 
 function fillPreferencesWindow(window) {
     const settings = ExtensionUtils.getSettings();
@@ -13,6 +145,8 @@ function fillPreferencesWindow(window) {
         icon_name: 'preferences-system-symbolic',
     });
     window.add(page);
+
+    addAccountsGroup(page, settings);
 
     // ---- Polling ----
     const pollGroup = new Adw.PreferencesGroup({

@@ -1,0 +1,7 @@
+# Build output
+dist/
+macos/build/
+macos/.build/
+macos/.swiftpm/
+.DS_Store
+schemas/gschemas.compiled

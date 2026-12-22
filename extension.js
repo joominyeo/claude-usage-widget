@@ -68,6 +68,9 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
         this._renewProc = null;       // running Claude Code process, if any
         this._renewTimeoutId = null;
         this._renewFailed = null;     // { token, at } of the last failed renewal
+        this._accountGen = 0;         // bumped on an account switch, so late
+                                      // replies for the old account are dropped
+        this._switchTimeoutId = null;
         this._destroyed = false;
 
         // ---- Panel indicator ----
@@ -101,6 +104,7 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
         this._buildMenu();
         this._applyDisplayMode();
         this._applyIconVisibility();
+        this._shownAccount = this._accountKey();
 
         // ---- React to settings changes ----
         const redraw = () => {
@@ -119,6 +123,8 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
             this._settings.connect('changed::color-gradient',   redraw),
             this._settings.connect('changed::pulse-enabled',    redraw),
             this._settings.connect('changed::pulse-period',     redraw),
+            this._settings.connect('changed::active-account',   () => this._onAccountChanged()),
+            this._settings.connect('changed::second-account-dir', () => this._onAccountChanged()),
         ];
 
         // ---- Theme ----
@@ -158,6 +164,19 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
     // ================================================================
 
     _buildMenu() {
+        // Which account the figures below belong to (shown only when a
+        // second account is set up).
+        this._accountItem = new PopupMenu.PopupBaseMenuItem({
+            reactive: false, can_focus: false,
+        });
+        this._accountLabel = new St.Label({
+            text: '', style_class: 'claude-account-label',
+        });
+        this._accountItem.add_child(this._accountLabel);
+        this._addItem(this._accountItem);
+        this._accountSep = new PopupMenu.PopupSeparatorMenuItem();
+        this._addItem(this._accountSep);
+
         this._fiveHour  = this._addSection('5-Hour Usage');
         this._addItem(new PopupMenu.PopupSeparatorMenuItem());
         this._sevenDay  = this._addSection('7-Day Usage');
@@ -178,6 +197,16 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
         const refresh = new PopupMenu.PopupMenuItem('Refresh Now');
         refresh.connect('activate', () => this._refreshUsage(true));
         this._addItem(refresh);
+
+        // Switch account (shown only when a second account is set up).
+        this._otherName = null;
+        this._switchItem = new PopupMenu.PopupMenuItem('Switch account');
+        this._switchItem.connect('activate', () => {
+            const next = this._settings.get_string('active-account') === 'secondary'
+                ? 'primary' : 'secondary';
+            this._settings.set_string('active-account', next);
+        });
+        this._addItem(this._switchItem);
 
         // Settings
         const prefs = new PopupMenu.PopupMenuItem('Settings');
@@ -285,38 +314,160 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
     // login renewal, so the renewal is tried again straight away.
     _refreshUsage(manual = false) {
         if (manual) this._renewFailed = null;
-        this._readToken((token, claude) => this._fetchApi(token, claude));
+        this._updateAccountUi();
+        const gen = this._accountGen;
+        this._readToken(this._loginSources(), login => {
+            if (gen === this._accountGen) this._fetchApi(login, gen);
+        });
     }
 
-    // The folders Claude Code may keep its saved login in, each with the
-    // command that renews that login (null = look for "claude"). The snap
-    // package runs with a home folder of its own, so its login is not in
-    // ~/.claude and only its own command can renew it.
-    _loginSources() {
-        const configDir = GLib.getenv('CLAUDE_CONFIG_DIR');
-        if (configDir) return [{ dir: configDir, claude: null }];
+    // ================================================================
+    //  Accounts
+    // ================================================================
 
+    // The second account's Claude Code folder with a leading ~ expanded,
+    // or null when no second account is set up.
+    _secondDir() {
+        let dir = this._settings.get_string('second-account-dir').trim();
+        if (!dir) return null;
+        if (dir === '~' || dir.startsWith('~/'))
+            dir = GLib.get_home_dir() + dir.slice(1);
+        return dir;
+    }
+
+    // 'primary' or 'secondary'; 'secondary' only while it is set up.
+    _activeAccount() {
+        return this._secondDir() &&
+            this._settings.get_string('active-account') === 'secondary'
+            ? 'secondary' : 'primary';
+    }
+
+    // Which login is shown, e.g. 'primary' or 'secondary:/home/me/.claude-work'.
+    _accountKey() {
+        return this._activeAccount() === 'secondary'
+            ? `secondary:${this._secondDir()}` : 'primary';
+    }
+
+    _onAccountChanged() {
+        const key = this._accountKey();
+        if (key === this._shownAccount) {   // e.g. the other account's folder changed
+            this._updateAccountUi();
+            return;
+        }
+        this._shownAccount = key;
+        this._accountGen++;
+        this._lastData = null;
+        this._clearDisplay();
+        this._updateAccountUi();
+
+        // The folder setting changes with every key typed in Settings, so
+        // wait for a pause before asking the API.
+        if (this._switchTimeoutId) GLib.source_remove(this._switchTimeoutId);
+        this._switchTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 700, () => {
+            this._switchTimeoutId = null;
+            this._refreshUsage(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // Shows the account row and the switch item when a second account is
+    // set up, labelled with each account's email address.
+    _updateAccountUi() {
+        const multi = !!this._secondDir();
+        this._accountItem.visible = multi;
+        this._accountSep.visible = multi;
+        this._switchItem.visible = multi;
+        if (!multi) return;
+
+        const active = this._activeAccount();
+        const other = active === 'primary' ? 'secondary' : 'primary';
+        const gen = this._accountGen;   // ignore names read for a switched-away account
+        this._readAccountName(active, name => {
+            if (gen === this._accountGen) this._accountLabel.set_text(name);
+        });
+        this._readAccountName(other, name => {
+            if (gen === this._accountGen) {
+                this._otherName = name;
+                this._setSwitchLabel();
+            }
+        });
+    }
+
+    _setSwitchLabel() {
+        const name = this._otherName || 'the other account';
+        this._switchItem.label.set_text(`Switch to ${name}`);
+    }
+
+    // Passes the email address Claude Code saved for `account` to
+    // `callback`, or a stand-in when it cannot be read.
+    _readAccountName(account, callback) {
+        const fallback = account === 'primary'
+            ? 'Account 1' : `Account 2 (${this._settings.get_string('second-account-dir').trim()})`;
+        const profiles = this._loginSources(account).map(s => s.profile);
+
+        const next = i => {
+            if (i >= profiles.length) { if (!this._destroyed) callback(fallback); return; }
+            Gio.File.new_for_path(profiles[i]).load_contents_async(null, (f, res) => {
+                if (this._destroyed) return;
+                try {
+                    const [, bytes] = f.load_contents_finish(res);
+                    const json = JSON.parse(new TextDecoder().decode(bytes));
+                    const email = json.oauthAccount && json.oauthAccount.emailAddress;
+                    if (email) { callback(email); return; }
+                } catch (_) {}
+                next(i + 1);
+            });
+        };
+        next(0);
+    }
+
+    // The folders Claude Code may keep `account`'s saved login in. Each
+    // comes with the command that renews that login (null = look for
+    // "claude"), the CLAUDE_CONFIG_DIR to run it with (null = inherit), and
+    // the file holding the account's email address. The snap package runs
+    // with a home folder of its own, so its login is not in ~/.claude and
+    // only its own command can renew it.
+    _loginSources(account = this._activeAccount()) {
         const home = GLib.get_home_dir();
+        const inDir = (dir, claude, configDir) => ({
+            dir, claude, configDir,
+            profile: GLib.build_filenamev([dir, '.claude.json']),
+        });
+
+        if (account === 'secondary') {
+            const dir = this._secondDir();
+            return [inDir(dir, null, dir)];
+        }
+
+        const configDir = GLib.getenv('CLAUDE_CONFIG_DIR');
+        if (configDir) return [inDir(configDir, null, null)];
+
         return [
-            { dir: GLib.build_filenamev([home, '.claude']), claude: null },
+            {
+                dir: GLib.build_filenamev([home, '.claude']),
+                claude: null, configDir: null,
+                profile: GLib.build_filenamev([home, '.claude.json']),
+            },
             {
                 dir: GLib.build_filenamev(
                     [home, 'snap', 'claude-code', 'common', '.claude']),
-                claude: '/snap/bin/claude-code',
+                claude: '/snap/bin/claude-code', configDir: null,
+                profile: GLib.build_filenamev(
+                    [home, 'snap', 'claude-code', 'common', '.claude.json']),
             },
         ];
     }
 
-    // Reads every saved login and passes the token that stays valid the
-    // longest, with the command that renews it, to `callback`. That is the
-    // login Claude Code used last; one left behind by an install that is no
-    // longer used has long expired. With no login at all the problem is
-    // shown as an error and `callback` is not called.
-    _readToken(callback) {
-        const sources = this._loginSources();
+    // Reads every saved login in `sources` and passes the one whose token
+    // stays valid the longest to `callback`, as { token, claude, configDir,
+    // sources }. That is the login Claude Code used last; one left behind
+    // by an install that is no longer used has long expired. With no login
+    // at all the problem is shown as an error and `callback` is not called.
+    _readToken(sources, callback) {
         const logins = [];
         let error = null;      // what is wrong with the first, usual folder
         let pending = sources.length;
+        const gen = this._accountGen;
 
         sources.forEach((source, index) => {
             const file = Gio.File.new_for_path(
@@ -332,6 +483,8 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
                             token: oauth.accessToken,
                             expiresAt: Number(oauth.expiresAt) || 0,
                             claude: source.claude,
+                            configDir: source.configDir,
+                            sources,
                         });
                     } else if (index === 0) {
                         error = 'No OAuth token — run "claude" to log in';
@@ -342,52 +495,67 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
                         const missing = e.matches &&
                             e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND);
                         error = missing
-                            ? '~/.claude/.credentials.json not found' : e.message;
+                            ? `${this._tildePath(source.dir)}/.credentials.json not found`
+                            : e.message;
                     }
                 }
 
                 if (--pending > 0 || this._destroyed) return;
-                if (!logins.length) { this._showError(error); return; }
+                if (!logins.length) {
+                    if (gen === this._accountGen) this._showError(error);
+                    return;
+                }
                 logins.sort((a, b) => b.expiresAt - a.expiresAt);
-                callback(logins[0].token, logins[0].claude);
+                callback(logins[0]);
             });
         });
     }
 
-    // `claude` is the command that renews this token (see _loginSources).
-    // `renewed` is true for the one retry after a login renewal, so a token
-    // that is still rejected is reported instead of renewed again.
-    _fetchApi(token, claude, renewed = false) {
+    _tildePath(path) {
+        const home = GLib.get_home_dir();
+        return path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
+    }
+
+    // `login` comes from _readToken. `gen` is the account generation the
+    // request was made for; a reply that arrives after an account switch
+    // is dropped. `renewed` is true for the one retry after a login
+    // renewal, so a token that is still rejected is reported instead of
+    // renewed again.
+    _fetchApi(login, gen, renewed = false) {
         const msg = Soup.Message.new('GET', API_URL);
 
         // Headers — Soup 2 vs 3 API (fixes upstream #27)
         const h = SOUP3 ? msg.get_request_headers() : msg.request_headers;
-        h.append('Authorization', `Bearer ${token}`);
+        h.append('Authorization', `Bearer ${login.token}`);
         h.append('anthropic-beta', 'oauth-2025-04-20');
+
+        const current = () => !this._destroyed && gen === this._accountGen;
 
         if (SOUP3) {
             this._session.send_and_read_async(
                 msg, GLib.PRIORITY_DEFAULT, null, (sess, res) => {
                     try {
                         const bytes = sess.send_and_read_finish(res);
+                        if (!current()) return;
                         const status = msg.get_status();
                         if (status !== 200) {
-                            this._onHttpError(status, token, claude, renewed);
+                            this._onHttpError(status, login, gen, renewed);
                             return;
                         }
                         this._handleResponse(
                             new TextDecoder().decode(bytes.get_data()));
-                    } catch (e) { this._showError(e.message); }
+                    } catch (e) { if (current()) this._showError(e.message); }
                 });
         } else {
             this._session.queue_message(msg, (_s, _m) => {
                 try {
+                    if (!current()) return;
                     if (_m.status_code !== 200) {
-                        this._onHttpError(_m.status_code, token, claude, renewed);
+                        this._onHttpError(_m.status_code, login, gen, renewed);
                         return;
                     }
                     this._handleResponse(_m.response_body.data);
-                } catch (e) { this._showError(e.message); }
+                } catch (e) { if (current()) this._showError(e.message); }
             });
         }
     }
@@ -397,8 +565,8 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
         this._updateDisplay(data);
     }
 
-    _onHttpError(status, token, claude, renewed) {
-        if (status === 401 && !renewed && this._renewLogin(token, claude))
+    _onHttpError(status, login, gen, renewed) {
+        if (status === 401 && !renewed && this._renewLogin(login, gen))
             return;   // the result is shown when Claude Code exits
         this._showHttpError(status);
     }
@@ -407,19 +575,20 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
     //  Login renewal
     // ================================================================
 
-    // Runs Claude Code in the background to renew the rejected token.
-    // `command` is the one that owns this login, or null to look for
-    // "claude". Returns false when no renewal is running or was started,
-    // in which case the caller shows the 401 error.
-    _renewLogin(staleToken, command) {
+    // Runs Claude Code in the background to renew the rejected token in
+    // `stale` (from _readToken), as the account that owns it. Returns false
+    // when no renewal is running or was started, in which case the caller
+    // shows the 401 error.
+    _renewLogin(stale, gen) {
         if (this._renewProc) return true;   // an earlier poll already started one
 
+        const staleToken = stale.token;
         const failed = this._renewFailed;
         if (failed && failed.token === staleToken &&
             GLib.get_monotonic_time() - failed.at < RENEW_RETRY_S * 1000000)
             return false;
 
-        const claude = command || this._findClaude();
+        const claude = stale.claude || this._findClaude();
         if (!claude) {
             log('Claude Usage: cannot renew the login, "claude" was not found');
             return false;
@@ -437,6 +606,9 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
             launcher.setenv('PATH',
                 `${GLib.path_get_dirname(claude)}:${GLib.getenv('PATH') || '/usr/bin:/bin'}`,
                 true);
+            // The second account is the same command run on its own folder.
+            if (stale.configDir)
+                launcher.setenv('CLAUDE_CONFIG_DIR', stale.configDir, true);
             proc = launcher.spawnv([claude, ...RENEW_ARGS]);
         } catch (e) {
             log(`Claude Usage: could not run ${claude}: ${e.message}`);
@@ -468,14 +640,15 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
             this._renewFailed = {
                 token: staleToken, at: GLib.get_monotonic_time(),
             };
-            this._readToken((token, renewer) => {
-                if (token !== staleToken) {
+            this._readToken(stale.sources, login => {
+                const current = gen === this._accountGen;
+                if (login.token !== staleToken) {
                     log('Claude Usage: Claude Code renewed the token');
                     this._renewFailed = null;
-                    this._fetchApi(token, renewer, true);
+                    if (current) this._fetchApi(login, gen, true);
                 } else {
                     log('Claude Usage: Claude Code could not renew the token');
-                    this._showHttpError(401);
+                    if (current) this._showHttpError(401);
                 }
             });
         });
@@ -637,6 +810,19 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
         this._statusLabel.set_text('');
     }
 
+    // Blanks every figure, e.g. while the other account's usage loads.
+    _clearDisplay() {
+        this._clearError();
+        this._label.set_text('\u2014');
+        this._panelBar.set_width(0);
+        this._setPulse(false);
+        for (const sec of [this._fiveHour, this._sevenDay]) {
+            sec.pct.set_text('\u2014');
+            sec.bar.set_width(0);
+            sec.reset.set_text('');
+        }
+    }
+
     // ================================================================
     //  Cleanup
     // ================================================================
@@ -644,6 +830,10 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
     destroy() {
         this._destroyed = true;
         this._stopTimer();
+        if (this._switchTimeoutId) {
+            GLib.source_remove(this._switchTimeoutId);
+            this._switchTimeoutId = null;
+        }
         if (this._renewTimeoutId) {
             GLib.source_remove(this._renewTimeoutId);
             this._renewTimeoutId = null;

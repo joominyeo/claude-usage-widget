@@ -104,6 +104,12 @@
     font-style: italic;
 }
 
+/* Email address of the account shown, when there are two. */
+.claude-account-label {
+    font-size: 12px;
+    font-weight: 600;
+}
+
 .claude-copyright-label {
     font-size: 10px;
     color: #606060;
@@ -157,6 +163,10 @@
     color: #da7756;
 }
 
+.claude-dark .claude-account-label {
+    color: #da7756;
+}
+
 /* ============================================================
  * LIGHT MODE
  * ============================================================ */
@@ -199,5 +209,9 @@
 }
 
 .claude-light .claude-status-label {
+    color: #c95a38;
+}
+
+.claude-light .claude-account-label {
     color: #c95a38;
 }

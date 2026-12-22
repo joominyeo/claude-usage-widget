@@ -28,6 +28,7 @@ Monitor your Claude Code usage from the top of your screen, with color-coded pro
 - Configurable display: percentage text, progress bar, or both
 - Configurable refresh interval
 - Dark and light appearance
+- Two accounts: switch between the usage of two Claude Code logins, labelled by email address (Linux)
 
 ## Prerequisites
 
@@ -243,6 +244,8 @@ gnome-extensions prefs claude-code-usage@local
 
 | Setting | Description | Default | Linux | macOS |
 |---|---|---|---|---|
+| Second account folder | The `CLAUDE_CONFIG_DIR` of a second Claude Code login, e.g. `~/.claude-work`. Empty for one account | (empty) | ✓ | — |
+| Show usage for | Which of the two accounts the widget shows, listed by email address. Also switchable from the dropdown | First account | ✓ | — |
 | Refresh interval | Seconds between API polls | 120 | ✓ | ✓ |
 | Display mode | Text, bar, or both | Both | ✓ | ✓ |
 | Panel metric | 5-hour, 7-day, or higher of both | Max | ✓ | ✓ |
@@ -253,6 +256,16 @@ gnome-extensions prefs claude-code-usage@local
 | Dark mode | Dark or light theme for the dropdown | On | ✓ | follows the system appearance |
 | Proxy URL | Optional HTTP proxy for API requests | (empty) | ✓ | uses the system proxy settings |
 | Launch at login | Start the app when you log in | Off | — | ✓ |
+
+### Two accounts (Linux)
+
+If you run a second Claude Code login with its own config folder, for example through an alias such as
+
+```bash
+alias claude2='CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude'
+```
+
+enter that folder (`~/.claude-work`) as **Second account folder** in Settings. The dropdown then shows the email address of the account on display and a **Switch to …** item for the other one; **Show usage for** in Settings does the same. When the second account's token expires, the widget renews it by running `claude` with that `CLAUDE_CONFIG_DIR`.
 
 ## How It Works
 
