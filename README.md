@@ -39,7 +39,7 @@ Monitor your Claude Code usage from the top of your screen, with color-coded pro
 
 ## Install
 
-The repository is private, so you need GitHub access to it: an SSH key for `git clone`, or a signed-in browser or GitHub CLI for the [Releases](https://github.com/seoulrobotics/claude_usage_widget_top_bar/releases) page. Linux and macOS packages are released separately, each with its own version number.
+The Linux packages are on this repository's [Releases](https://github.com/joominyeo/claude-usage-widget/releases) page. The macOS app is released from a separate private repository, [seoulrobotics/claude_usage_widget_top_bar](https://github.com/seoulrobotics/claude_usage_widget_top_bar/releases), which you need GitHub access to. Each has its own version number.
 
 ### Linux
 
@@ -50,13 +50,13 @@ GNOME Shell 45 changed how extensions are loaded, so the repository holds two bu
 **1. Clone the repository:**
 
 ```bash
-git clone git@github.com:seoulrobotics/claude_usage_widget_top_bar.git
+git clone https://github.com/joominyeo/claude-usage-widget.git
 ```
 
 **2. Go into it:**
 
 ```bash
-cd claude_usage_widget_top_bar
+cd claude-usage-widget
 ```
 
 **3. Run the installer.** It checks your GNOME Shell version and copies the matching build into your home folder; no `sudo` is needed:
@@ -109,10 +109,10 @@ Each Linux release has two packages. Pick the one for your version:
 | 42 to 44 | 22.04 | `gnome-shell-extension-claude-code-usage_<version>+gnome42_all.deb` |
 | 45 to 49 | 24.04 and later | `gnome-shell-extension-claude-code-usage_<version>+gnome45_all.deb` |
 
-**2. Download the package.** Either download it from the newest **Linux** release on the Releases page, or use the [GitHub CLI](https://cli.github.com/). Replace `2026.47.03` with the newest Linux version, and `gnome45` with `gnome42` on GNOME 42 to 44:
+**2. Download the package.** Either download it from the newest **Linux** release on the Releases page, or use the [GitHub CLI](https://cli.github.com/). Replace `2026.52.01` with the newest Linux version, and `gnome45` with `gnome42` on GNOME 42 to 44:
 
 ```bash
-gh release download 2026.47.03 --repo seoulrobotics/claude_usage_widget_top_bar --pattern '*gnome45*.deb'
+gh release download 2026.52.01 --repo joominyeo/claude-usage-widget --pattern '*gnome45*.deb'
 ```
 
 **3. Install it.** Run this in the folder that holds the downloaded file:
@@ -298,16 +298,16 @@ On macOS with Xcode, this writes `dist/ClaudeCodeUsage-<version>.dmg`:
 
 The extension code exists twice, as `extension.js` and `prefs.js` at the top level (GNOME 42 to 44) and in `gnome45/` (GNOME 45 and later). Apart from how they import GNOME's modules and start up, the two are the same, so make every change in both.
 
-Versions live in `linux/VERSION` and `macos/VERSION`. Pushing a git tag equal to one of them makes GitHub Actions build that platform's packages and publish them as a release. Create the tag:
+The Linux version lives in `linux/VERSION`. To release, raise it, commit and push, then push a git tag equal to it: GitHub Actions builds both `.deb` packages and publishes them as a release. A tag that does not match `linux/VERSION` fails without publishing. Create the tag:
 
 ```bash
-git tag 2026.47.03
+git tag 2026.52.01
 ```
 
 Then push it:
 
 ```bash
-git push origin 2026.47.03
+git push origin 2026.52.01
 ```
 
 ## Troubleshooting

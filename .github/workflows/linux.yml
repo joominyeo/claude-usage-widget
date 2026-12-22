@@ -1,0 +1,72 @@
+name: Linux packages
+
+# Every push to main and every pull request builds the .deb packages. A tag
+# equal to linux/VERSION also publishes them as a release.
+on:
+  push:
+    branches: [main]
+    tags: ['[0-9]*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches linux/VERSION
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(tr -d '[:space:]' < linux/VERSION)"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match linux/VERSION ($version)"
+            exit 1
+          fi
+
+      - name: Check the JavaScript syntax
+        run: |
+          for f in extension.js prefs.js; do node --check "$f"; done
+          for f in gnome45/*.js; do node --input-type=module --check < "$f"; done
+
+      - name: Install the build tools
+        run: sudo apt-get update && sudo apt-get install -y libglib2.0-bin
+
+      - name: Build the packages
+        run: ./linux/build-deb.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-packages
+          path: dist/*.deb
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-packages
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'EOF'
+          | GNOME Shell | Ubuntu | Package |
+          |---|---|---|
+          | 42 to 44 | 22.04 | `gnome42` |
+          | 45 to 49 | 24.04 and later | `gnome45` |
+
+          Run `gnome-shell --version` to see yours. Download the matching package, install it with `sudo apt install ./<file>.deb`, log out and back in, then run `gnome-extensions enable claude-code-usage@local`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/*.deb --verify-tag \
+            --title "Linux $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
